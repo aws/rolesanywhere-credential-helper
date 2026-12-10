@@ -41,7 +41,7 @@ RUN make release
 
 # Stage 2: Create a minimal runtime image
 # Version pinned to most recent stable release
-FROM --platform=$TARGETPLATFORM public.ecr.aws/eks-distro-build-tooling/eks-distro-minimal-base-glibc:latest-al23@sha256:9951c12f02ffcb6e47690b8e17b1233d0935105fd330bfcd0bd8364b513020d9
+FROM --platform=$TARGETPLATFORM public.ecr.aws/eks-distro-build-tooling/eks-distro-minimal-base-glibc:latest-al23@sha256:fa7d5db8e012a1652ac0096f9753c78c31ec65ff78007c3cbfddc513150b163d
 
 # Add build argument for version in final stage
 ARG VERSION
