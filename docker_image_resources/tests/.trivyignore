@@ -1,1 +1,8 @@
 # All known vulnerabilties have been patched out since upgrading to go version 1.24.11 as of 2025-12-19
+
+# CVE-2026-136270 (ALAS2023-2026-3597): glibc passes OUTPUT_CHARSET to AT_SECURE (setuid/setgid) programs.
+# Reported once each for glibc, glibc-common, and glibc-minimal-langpack in the
+# eks-distro-minimal-base-glibc:latest-al23 runtime image (glibc 2.34-231.amzn2023.0.7). Fixed in 0.8, but no
+# base image with 0.8 has been published yet. Not exploitable here: the image has no setuid/setgid binaries and
+# only runs aws_signing_helper as UID 65532. Remove this entry once the runtime digest is bumped to an image with glibc >= 0.8.
+CVE-2026-136270 exp:2027-01-09
