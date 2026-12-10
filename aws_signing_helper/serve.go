@@ -162,8 +162,9 @@ func FindTokenTTLSeconds(r *http.Request) (string, error) {
 }
 
 func AllIssuesHandlers(cred *RefreshableCred, roleName string, opts *CredentialsOpts, signer Signer, signatureAlgorithm string) (http.HandlerFunc, http.HandlerFunc, http.HandlerFunc) {
-	// Serializes refresh attempts against the shared cred and throttles retries so
-	// a run of CreateSession failures does not call the API on every request.
+	// Guards every read and write of the shared cred, serializes refresh
+	// attempts, and throttles retries so a run of CreateSession failures does
+	// not call the API on every request.
 	var (
 		refreshMutex       sync.Mutex
 		lastRefreshAttempt time.Time
@@ -244,9 +245,13 @@ func AllIssuesHandlers(cred *RefreshableCred, roleName string, opts *Credentials
 			return
 		}
 
+		// Check, refresh and copy the credentials under the lock, so a request
+		// never reads them while another request is replacing them (which could
+		// hand out an access key from one session with the secret of another).
+		refreshMutex.Lock()
 		var nextRefreshTime = cred.Expiration.Add(-RefreshTime)
-		if time.Until(nextRefreshTime) < RefreshTime {
-			refreshMutex.Lock()
+		needsRefresh := time.Until(nextRefreshTime) < RefreshTime
+		if needsRefresh {
 			if time.Since(lastRefreshAttempt) >= MinRefreshInterval {
 				lastRefreshAttempt = time.Now()
 				if Debug {
@@ -266,24 +271,25 @@ func AllIssuesHandlers(cred *RefreshableCred, roleName string, opts *Credentials
 					cred.Type = REFRESHABLE_CRED_TYPE
 				}
 			}
-			refreshMutex.Unlock()
+		}
+		credSnapshot := *cred
+		refreshMutex.Unlock()
 
+		if needsRefresh {
 			// When a refresh failed or was throttled and no valid cached
 			// credentials remain to fall back on, surface the failure instead of
 			// returning empty credentials with a "Success" code.
-			if cred.AccessKeyId == "" || !time.Now().Before(cred.Expiration) {
+			if credSnapshot.AccessKeyId == "" || !time.Now().Before(credSnapshot.Expiration) {
 				log.Println("Error: no valid credentials available after refresh attempt")
 				w.WriteHeader(http.StatusInternalServerError)
 				io.WriteString(w, "failed to refresh credentials")
 				return
 			}
-		} else {
-			if Debug {
-				log.Println("Using previously obtained credentials")
-			}
+		} else if Debug {
+			log.Println("Using previously obtained credentials")
 		}
 
-		if encErr := json.NewEncoder(w).Encode(cred); encErr != nil {
+		if encErr := json.NewEncoder(w).Encode(credSnapshot); encErr != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			io.WriteString(w, "failed to encode credentials")
 			return
