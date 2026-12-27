@@ -56,3 +56,27 @@ func TestExportCertContextCopiesEncodedCert(t *testing.T) {
 		t.Fatal("certificate Raw changed after the context's buffer was overwritten")
 	}
 }
+
+// SECURITY_STATUS is a signed 32-bit LONG, so NCryptSignHash returns NTE_* codes
+// as negative values. checkSecurityStatus must still match them; otherwise the
+// non-silent retry for keys that need UI never runs.
+func TestCheckSecurityStatus(t *testing.T) {
+	tests := []struct {
+		name string
+		code uint32
+		want error
+	}{
+		{"ERROR_SUCCESS", ERROR_SUCCESS, nil},
+		{"NTE_BAD_ALGID", NTE_BAD_ALGID, ErrUnsupportedHash},
+		{"NTE_SILENT_CONTEXT", NTE_SILENT_CONTEXT, ErrRequiresUI},
+		{"NTE_BUFFER_TOO_SMALL", uint32(windows.NTE_BUFFER_TOO_SMALL), securityStatus(windows.NTE_BUFFER_TOO_SMALL)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := checkSecurityStatus(int32(tc.code)); got != tc.want {
+				t.Errorf("checkSecurityStatus(%#x) = %v, want %v", tc.code, got, tc.want)
+			}
+		})
+	}
+}

@@ -138,7 +138,11 @@ func (c errCode) Error() string {
 // Security status for Windows APIs - implements the error interface.
 // Some Windows API calls return this type directly.
 // Go representation of the C SECURITY_STATUS.
-type securityStatus uint64
+//
+// SECURITY_STATUS is a signed 32-bit LONG. It must be held in a 32-bit type:
+// a wider unsigned type would sign-extend NTE_* codes, and they would no
+// longer compare equal to the constants above.
+type securityStatus uint32
 
 // Implements the error interface
 func (secStatus securityStatus) Error() string {
@@ -487,6 +491,11 @@ func (signer *WindowsCertStoreSigner) cngSignHash(digest []byte, hash crypto.Has
 
 		// Output
 		sigLen = C.DWORD(0)
+
+		// Bytes written to sig. Kept apart from sigLen, which must stay the
+		// buffer size: a failed call may still write to pcbResult, and the
+		// retry below would then pass a wrong cbSignature.
+		resultLen = C.DWORD(0)
 	)
 
 	// Set up pkcs1v1.5 padding for RSA
@@ -521,9 +530,9 @@ func (signer *WindowsCertStoreSigner) cngSignHash(digest []byte, hash crypto.Has
 	// Get signature
 	sig := make([]byte, sigLen)
 	sigPtr := (*C.BYTE)(&sig[0])
-	if err := checkStatus(C.NCryptSignHash(*cngKeyHandle, padPtr, digestPtr, digestLen, sigPtr, sigLen, &sigLen, flags|C.NCRYPT_SILENT_FLAG)); err != nil {
+	if err := checkStatus(C.NCryptSignHash(*cngKeyHandle, padPtr, digestPtr, digestLen, sigPtr, sigLen, &resultLen, flags|C.NCRYPT_SILENT_FLAG)); err != nil {
 		if err == ErrRequiresUI {
-			if err = checkStatus(C.NCryptSignHash(*cngKeyHandle, padPtr, digestPtr, digestLen, sigPtr, sigLen, &sigLen, flags)); err == nil {
+			if err = checkStatus(C.NCryptSignHash(*cngKeyHandle, padPtr, digestPtr, digestLen, sigPtr, sigLen, &resultLen, flags)); err == nil {
 				goto got_signature
 			}
 		}
@@ -531,6 +540,10 @@ func (signer *WindowsCertStoreSigner) cngSignHash(digest []byte, hash crypto.Has
 		return nil, fmt.Errorf("failed to sign digest: %w", err)
 	}
 got_signature:
+	if resultLen > sigLen {
+		return nil, errors.New("bad signature length from CNG")
+	}
+	sig = sig[:resultLen]
 
 	// CNG returns a raw ECDSA signature, but we want ASN.1 DER encoding
 	if _, isEC := privateKey.publicKey.(*ecdsa.PublicKey); isEC {
@@ -673,6 +686,13 @@ func checkError(msg string) error {
 
 // Converts a SECURITY_STATUS into a securityStatus
 func checkStatus(s C.SECURITY_STATUS) error {
+	return checkSecurityStatus(int32(s))
+}
+
+// checkSecurityStatus does the work of checkStatus. It takes the status as an
+// int32, which is what C.SECURITY_STATUS is in Go, so tests can call it
+// without cgo.
+func checkSecurityStatus(s int32) error {
 	secStatus := securityStatus(s)
 
 	if secStatus == ERROR_SUCCESS {
